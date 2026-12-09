@@ -1,47 +1,96 @@
-const PACKAGE_NAME = `@lydell/node-pty-${process.platform}-${process.arch}`;
+/**
+ * node-pty with Android ARM64 support
+ * 
+ * This package provides pseudo-terminal support for Node.js
+ * with Android ARM64 compatibility.
+ */
 
-const help = `
-This can happen if you use the "--omit=optional" (or "--no-optional") npm flag.
-The "optionalDependencies" package.json feature is used to install the correct
-binary executable for your current platform. Remove that flag to use @lydell/node-pty.
+const path = require('path');
+const fs = require('fs');
 
-This can also happen if the "node_modules" folder was copied between two operating systems
-that need different binaries - including "virtual" operating systems like Docker and WSL.
-If so, try installing with npm rather than copying "node_modules".
-`.trim();
+// Platform-specific binary names
+const PLATFORM = process.platform;
+const ARCH = process.arch;
 
-function requirePlatformSpecificPackage() {
-  try {
-    return require(PACKAGE_NAME);
-  } catch (error) {
-    if (error && error.code === "MODULE_NOT_FOUND") {
-      const optionalDependencies = getOptionalDependencies();
-      throw new Error(
-        optionalDependencies === undefined
-          ? `The @lydell/node-pty package could not find the platform-specific package: ${PACKAGE_NAME}\n\n${help}\n\nYour platform (${process.platform}-${process.arch}) might not be supported.`
-          : PACKAGE_NAME in optionalDependencies
-          ? `The @lydell/node-pty package supports your platform (${process.platform}-${process.arch}), but it could not find the platform-specific package for it: ${PACKAGE_NAME}\n\n${help}`
-          : `The @lydell/node-pty package currently does not support your platform: ${process.platform}-${process.arch}`,
-        { cause: error }
-      );
-    } else {
-      throw error;
-    }
+function getBinaryName() {
+  if (PLATFORM === 'android') {
+    return `pty-android-${ARCH}.node`;
+  }
+  
+  const platformMap = {
+    'darwin': 'darwin',
+    'linux': 'linux',
+    'win32': 'win32'
+  };
+  
+  const archMap = {
+    'x64': 'x64',
+    'arm64': 'arm64',
+    'ia32': 'x86'
+  };
+  
+  const platform = platformMap[PLATFORM] || PLATFORM;
+  const arch = archMap[ARCH] || ARCH;
+  
+  return `pty-${platform}-${arch}.node`;
+}
+
+function loadBinary() {
+  const binaryName = getBinaryName();
+  const binaryPath = path.join(__dirname, 'build', 'Release', binaryName);
+  
+  // Try local build first
+  if (fs.existsSync(binaryPath)) {
+    return require(binaryPath);
+  }
+  
+  // Try prebuilds
+  const prebuildPath = path.join(__dirname, 'prebuilds', `${PLATFORM}-${ARCH}`, binaryName);
+  if (fs.existsSync(prebuildPath)) {
+    return require(prebuildPath);
+  }
+  
+  // Try standard build location
+  const standardPath = path.join(__dirname, 'build', 'Release', 'pty.node');
+  if (fs.existsSync(standardPath)) {
+    return require(standardPath);
+  }
+  
+  throw new Error(
+    `Could not find node-pty binary for ${PLATFORM}-${ARCH}. ` +
+    `Tried: ${binaryPath}, ${prebuildPath}, ${standardPath}`
+  );
+}
+
+let native;
+try {
+  native = loadBinary();
+} catch (error) {
+  // Provide helpful error message
+  const optionalDependencies = require('./package.json').optionalDependencies || {};
+  const packageName = `@nifoshade/node-pty-${PLATFORM}-${ARCH}`;
+  
+  if (packageName in optionalDependencies) {
+    throw new Error(
+      `The @nifoshade/node-pty package supports your platform (${PLATFORM}-${ARCH}), ` +
+      `but it could not find the platform-specific binary: ${packageName}\n\n` +
+      `This can happen if you use the "--omit=optional" (or "--no-optional") npm flag. ` +
+      `Remove that flag to use @nifoshade/node-pty.\n\n` +
+      `Original error: ${error.message}`
+    );
+  } else {
+    throw new Error(
+      `The @nifoshade/node-pty package currently does not support your platform: ${PLATFORM}-${ARCH}\n\n` +
+      `Original error: ${error.message}`
+    );
   }
 }
 
-function getOptionalDependencies() {
-  try {
-    return require("./package.json").optionalDependencies;
-  } catch (_error) {
-    return undefined;
-  }
-}
+// Export the native module
+module.exports = native;
 
-// These two lines are needed for `import * as pty from "@lydell/node-pty"` to work.
-// `import * as pty` is used in the README of microsoft/node-pty.
-Object.defineProperty(exports, "__esModule", { value: true });
-// prettier-ignore
-exports.native = exports.open = exports.createTerminal = exports.fork = exports.spawn = void 0;
-
-module.exports = requirePlatformSpecificPackage();
+// Also support named exports for TypeScript compatibility
+module.exports.createTerminal = native.createTerminal || native.fork;
+module.exports.fork = native.fork;
+module.exports.open = native.open;
+module.exports.spawn = native.spawn;
