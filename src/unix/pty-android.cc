@@ -107,14 +107,14 @@ pty_forkpty_android(int *master, char *name, const struct termios *termp, const 
     return -1;
   }
 
-  pid_t pid = fork();
-  if (pid == -1) {
+  pid_t child_pid = fork();
+  if (child_pid == -1) {
     close(*master);
     close(slave);
     return -1;
   }
 
-  if (pid == 0) {
+  if (child_pid == 0) {
     // Child process
     close(*master);
 
@@ -141,7 +141,7 @@ pty_forkpty_android(int *master, char *name, const struct termios *termp, const 
 
   // Parent process
   close(slave);
-  return pid;
+  return child_pid;
 }
 
 /**
@@ -165,5 +165,164 @@ pty_waitpid_android(pid_t pid, int *stat_loc) {
     ret = waitpid(pid, stat_loc, 0);
   } while (ret == -1 && errno == EINTR);
   return ret;
+}
+
+/**
+ * Android-specific process name lookup
+ * Uses /proc/<pid>/cmdline instead of sysctl
+ */
+static char *
+pty_getproc_android(int fd) {
+  pid_t pgrp;
+  if ((pgrp = tcgetpgrp(fd)) == -1) {
+    return NULL;
+  }
+
+  char path[256];
+  snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pgrp);
+
+  FILE *f = fopen(path, "r");
+  if (!f) return NULL;
+
+  char *buf = NULL;
+  size_t len = 0;
+  int ch;
+  while ((ch = fgetc(f)) != EOF) {
+    if (ch == '\0') break;
+    char *new_buf = (char *)realloc(buf, len + 2);
+    if (!new_buf) {
+      free(buf);
+      fclose(f);
+      return NULL;
+    }
+    buf = new_buf;
+    buf[len++] = ch;
+  }
+
+  fclose(f);
+
+  if (buf) {
+    buf[len] = '\0';
+  }
+
+  return buf;
+}
+
+/**
+ * Android-specific posix_spawn implementation
+ * Uses custom openpty and avoids POSIX_SPAWN constants not available on Android
+ */
+static void
+pty_posix_spawn_android(char** argv, char** env,
+                        const struct termios *termp,
+                        const struct winsize *winp,
+                        int* master,
+                        pid_t* pid,
+                        std::string* err) {
+  int low_fds[3];
+  size_t count = 0;
+  int res = 0;
+  int slave = -1;
+  char slave_pty_name[128];
+
+  for (; count < 3; count++) {
+    low_fds[count] = posix_openpt(O_RDWR);
+    if (low_fds[count] >= STDERR_FILENO)
+      break;
+  }
+
+  // Android doesn't have POSIX_SPAWN_* constants, use basic flags
+  int flags = 0;
+
+  posix_spawn_file_actions_t acts;
+  posix_spawn_file_actions_init(&acts);
+
+  posix_spawnattr_t attrs;
+  posix_spawnattr_init(&attrs);
+
+  // Android: use our custom openpty
+  *master = -1;
+  res = pty_openpty_android(master, &slave, slave_pty_name, termp, winp);
+  if (res == -1) {
+    char buf[256];
+    snprintf(buf, sizeof(buf), "pty_openpty_android failed: %s", strerror(errno));
+    *err = buf;
+    goto done;
+  }
+
+  if (termp) {
+    res = tcsetattr(slave, TCSANOW, termp);
+    if (res == -1) {
+      char buf[256];
+      snprintf(buf, sizeof(buf), "tcsetattr failed: %s", strerror(errno));
+      *err = buf;
+      goto done;
+    };
+  }
+
+  if (winp) {
+    res = ioctl(slave, TIOCSWINSZ, winp);
+    if (res == -1) {
+      char buf[256];
+      snprintf(buf, sizeof(buf), "ioctl(TIOCSWINSZ) failed: %s", strerror(errno));
+      *err = buf;
+      goto done;
+    }
+  }
+
+  posix_spawn_file_actions_adddup2(&acts, slave, STDIN_FILENO);
+  posix_spawn_file_actions_adddup2(&acts, slave, STDOUT_FILENO);
+  posix_spawn_file_actions_adddup2(&acts, slave, STDERR_FILENO);
+  posix_spawn_file_actions_addclose(&acts, slave);
+  posix_spawn_file_actions_addclose(&acts, *master);
+
+  // Android: use basic spawn flags
+  spawn_err = posix_spawnattr_setflags(&attrs, flags);
+  if (spawn_err != 0) {
+    char buf[256];
+    snprintf(buf, sizeof(buf), "posix_spawnattr_setflags failed: %s", strerror(spawn_err));
+    *err = buf;
+    goto done;
+  }
+
+  // Reset all signal the child to their default behavior
+  sigset_t signal_set;
+  sigfillset(&signal_set);
+  spawn_err = posix_spawnattr_setsigdefault(&attrs, &signal_set);
+  if (spawn_err != 0) {
+    char buf[256];
+    snprintf(buf, sizeof(buf), "posix_spawnattr_setsigdefault failed: %s", strerror(spawn_err));
+    *err = buf;
+    goto done;
+  }
+
+  // Reset the signal mask for all signals
+  sigemptyset(&signal_set);
+  spawn_err = posix_spawnattr_setsigmask(&attrs, &signal_set);
+  if (spawn_err != 0) {
+    char buf[256];
+    snprintf(buf, sizeof(buf), "posix_spawnattr_setsigmask failed: %s", strerror(spawn_err));
+    *err = buf;
+    goto done;
+  }
+
+  do
+    spawn_err = posix_spawn(pid, argv[0], &acts, &attrs, argv, env);
+  while (spawn_err == EINTR);
+  if (spawn_err != 0) {
+    char buf[256];
+    snprintf(buf, sizeof(buf), "posix_spawn failed: %s", strerror(spawn_err));
+    *err = buf;
+  }
+done:
+  posix_spawn_file_actions_destroy(&acts);
+  posix_spawnattr_destroy(&attrs);
+  if (slave != -1) {
+    close(slave);
+  }
+
+  for (size_t i = 0; i <= count; i++) {
+    close(low_fds[i]);
+  }
 }
 
