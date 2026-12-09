@@ -451,13 +451,12 @@ Napi::Value PtyFork(const Napi::CallbackInfo& info) {
   term->c_cc[VMIN] = 1;
   term->c_cc[VTIME] = 0;
 
-  #if (__APPLE__)
-  term->c_cc[VDSUSP] = 25;
-  term->c_cc[VSTATUS] = 20
-  #elif defined(__ANDROID__)
+#if defined(__APPLE__)
   term->c_cc[VDSUSP] = 25;
   term->c_cc[VSTATUS] = 20;
-  #endif
+#elif defined(__ANDROID__)
+  // Android doesn't have VDSUSP/VSTATUS - skip
+#endif
 
   cfsetispeed(term, B38400);
   cfsetospeed(term, B38400);

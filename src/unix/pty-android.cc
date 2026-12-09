@@ -7,7 +7,6 @@
  * - Proper signal handling for Android's seccomp restrictions
  */
 
-#include <napi.h>
 #include <pty.h>
 #include <unistd.h>
 #include <fcntl.h>
