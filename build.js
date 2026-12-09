@@ -50,16 +50,24 @@ function main() {
   }
   
   // Run node-gyp
-  const gypArgs = [
-    'rebuild',
-    `--target_arch=${targetArch}`,
-    `--target_platform=${targetPlatform}`,
-    `--target_libc=${targetLibc}`,
-  ];
+  let gypArgs;
   
   if (isAndroid) {
-    gypArgs.push('--target_arch=arm64');
-    gypArgs.push('--target_platform=android');
+    // For Android, only pass Android-specific args
+    gypArgs = [
+      'rebuild',
+      '--target_arch=arm64',
+      '--target_platform=android',
+      '--target_libc=glibc',
+    ];
+  } else {
+    // For non-Android, use the platform args
+    gypArgs = [
+      'rebuild',
+      `--target_arch=${targetArch}`,
+      `--target_platform=${targetPlatform}`,
+      `--target_libc=${targetLibc}`,
+    ];
   }
   
   const success = run(`node-gyp ${gypArgs.join(' ')}`);
