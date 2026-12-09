@@ -357,7 +357,7 @@ static char *
 pty_getproc(int, char *);
 #endif
 
-#if defined(__APPLE__) || defined(__ANDROID__)
+#if defined(__APPLE__)
 static void
 pty_posix_spawn(char** argv, char** env,
                 const struct termios *termp,
@@ -425,8 +425,8 @@ Napi::Value PtyFork(const Napi::CallbackInfo& info) {
   winp.ws_xpixel = 0;
   winp.ws_ypixel = 0;
 
-#if !defined(__APPLE__) && !defined(__ANDROID__)
-  // uid / gid
+  // uid / gid -- used by the forkpty path (Linux and Android)
+#if !defined(__APPLE__)
   int uid = info[6].As<Napi::Number>().Int32Value();
   int gid = info[7].As<Napi::Number>().Int32Value();
 #endif
@@ -476,7 +476,7 @@ Napi::Value PtyFork(const Napi::CallbackInfo& info) {
 
   pid_t pid;
   int master = -1;
-#if defined(__APPLE__) || defined(__ANDROID__)
+#if defined(__APPLE__)
   int argc = argv_.Length();
   int argl = argc + 4;
   std::unique_ptr<char *, DelBuf> argv_unique_ptr(new char *[argl], DelBuf(argl));
@@ -559,8 +559,12 @@ Napi::Value PtyFork(const Napi::CallbackInfo& info) {
         }
       }
 
-      // Close inherited FDs to prevent leaking pty master FDs to child
+      // Close inherited FDs to prevent leaking pty master FDs to child.
+      // Android has no /proc/self/fd getdents64 path here; the NDK's own
+      // forkpty marks its descriptors close-on-exec.
+#if !defined(__ANDROID__)
       pty_close_inherited_fds();
+#endif
 
       {
         char **old = environ;
@@ -825,7 +829,7 @@ pty_getproc(int fd, char *tty) {
 
 #endif
 
-#if defined(__APPLE__) || defined(__ANDROID__)
+#if defined(__APPLE__)
 static std::string format_error(const char* func, int err_code) {
   char buf[256];
   snprintf(buf, sizeof(buf), "%s: %s", func, strerror(err_code));
