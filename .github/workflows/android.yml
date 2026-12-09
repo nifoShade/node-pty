@@ -21,7 +21,7 @@ jobs:
           cache: 'npm'
 
       - name: Setup Android NDK
-        uses: android-actions/setup-ndk@v1
+        uses: nttld/setup-ndk@v1
         with:
           ndk-version: r26d
 
