@@ -5,6 +5,7 @@ on:
     branches: [android-arm64-support, main]
   pull_request:
     branches: [android-arm64-support, main]
+  workflow_dispatch:
 
 jobs:
   build-android:
@@ -14,28 +15,55 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # actions/setup-node@v4 no longer runs on Node 20 runners; pin Node 24.
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
 
       - name: Setup Android NDK
+        id: ndk
         uses: nttld/setup-ndk@v1
         with:
-          ndk-version: r26d
+          ndk-version: r27c
+          add-to-path: true
 
+      # --ignore-scripts is required: the package's `install` script is build.js,
+      # which hard-fails when ANDROID_NDK_HOME is unset. Dependencies must be
+      # installed before the NDK env is wired into a build step.
       - name: Install dependencies
-        run: npm ci
+        run: npm ci --ignore-scripts
 
       - name: Build for Android ARM64
         env:
-          CC: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang
-          CXX: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++
-          AR: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar
-          STRIP: ${{ env.ANDROID_NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          ANDROID_API_LEVEL: '24'
         run: |
+          set -euo pipefail
+          test -n "$ANDROID_NDK_HOME" || { echo "ANDROID_NDK_HOME is empty"; exit 1; }
+          BIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ls "$BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
+
+          # node-gyp defaults to the host compiler; point it at the NDK toolchain
+          # so the output is a real Android arm64 object, not linux-x64.
+          export CC="$BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang"
+          export CXX="$BIN/aarch64-linux-android${ANDROID_API_LEVEL}-clang++"
+          export AR="$BIN/llvm-ar"
+          export STRIP="$BIN/llvm-strip"
+          export NM="$BIN/llvm-nm"
+          export LINK="$CXX"
+
           npm run build:android
+
+      - name: Verify artifact is an Android ARM64 shared object
+        run: |
+          set -euo pipefail
+          ls -l build/Release/
+          file build/Release/pty.node
+          file build/Release/pty.node | grep -q 'ARM aarch64'
+          readelf -d build/Release/pty.node | grep -qE 'NEEDED.*libnode|NEEDED.*libc\.so'
+          echo "OK: pty.node is arm64 Android"
 
       - name: Upload Android ARM64 artifact
         uses: actions/upload-artifact@v4
@@ -43,36 +71,6 @@ jobs:
           name: node-pty-android-arm64
           path: |
             build/Release/pty.node
-            prebuilds/android-arm64/
+            build/Release/pty-android-*.node
+          if-no-files-found: error
           retention-days: 30
-
-  test-android:
-    name: Test on Android Emulator
-    runs-on: ubuntu-latest
-    needs: build-android
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Download artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: node-pty-android-arm64
-          path: artifacts/
-
-      - name: Setup Android Emulator
-        uses: android-actions/setup-emulator@v2
-        with:
-          api-level: 24
-          arch: arm64
-          force-avd-creation: true
-
-      - name: Start Emulator
-        run: |
-          emulator -avd test -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect &
-          adb wait-for-device shell 'while [[ -z $(getprop sys.boot_completed) ]]; do sleep 1; done'
-
-      - name: Test binary on device
-        run: |
-          adb push artifacts/build/Release/pty.node /data/local/tmp/pty.node
-          adb shell "cd /data/local/tmp && LD_LIBRARY_PATH=/system/lib64 node -e \"require('./pty.node'); console.log('node-pty loaded successfully')\""

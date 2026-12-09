@@ -7,7 +7,7 @@
   "scripts": {
     "install": "node build.js",
     "build": "node-gyp rebuild",
-    "build:android": "node-gyp rebuild --target_arch=arm64 --target_platform=android --target_libc=glibc",
+    "build:android": "node build.js",
     "test": "node test/unixTerminal.test.js",
     "prepublishOnly": "npm run build"
   },

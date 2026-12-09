@@ -86,7 +86,11 @@
 #endif
 
 /* for pty_getproc */
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__ANDROID__)
+#include <stdio.h>
+#include <stdint.h>
+#include <spawn.h>
+#elif defined(__linux__)
 #include <stdio.h>
 #include <stdint.h>
 #elif defined(__APPLE__)
@@ -107,6 +111,12 @@
 /* macOS 10.14 back does not define this constant */
 #ifndef POSIX_SPAWN_SETSID
   #define POSIX_SPAWN_SETSID 1024
+#endif
+
+/* bionic's spawn.h has no POSIX_SPAWN_CLOEXEC_DEFAULT; O_CLOEXEC on the fds
+ * does the same job for us, so treat it as a no-op flag. */
+#ifndef POSIX_SPAWN_CLOEXEC_DEFAULT
+  #define POSIX_SPAWN_CLOEXEC_DEFAULT 0
 #endif
 
 /* environ for execvpe */
@@ -775,7 +785,14 @@ pty_getproc(int fd, char *tty) {
   return buf;
 }
 
-#elif defined(__APPLE__) || defined(__ANDROID__)
+#elif defined(__ANDROID__)
+
+static char *
+pty_getproc(int fd) {
+  return pty_getproc_android(fd);
+}
+
+#elif defined(__APPLE__)
 
 static char *
 pty_getproc(int fd) {

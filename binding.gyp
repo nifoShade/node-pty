@@ -70,9 +70,14 @@
                 '-lutil'
               ]
             }],
-            ['OS=="android"', {
+            # Cross-compiling for Android from a Linux host: gyp derives OS from
+            # the host, so match on target_platform as well as OS.
+            ['OS=="android" or target_platform=="android"', {
               'defines': ['ANDROID', '__ANDROID__'],
-              'libraries': ['-llog', '-lutil'],
+              # The NDK has no libutil; bionic provides openpty/forkpty and
+              # logging goes through liblog.
+              'libraries!': ['-lutil'],
+              'libraries': ['-llog'],
               'cflags': ['-DANDROID', '-D__ANDROID__', '-Wall'],
               'ldflags': ['-llog'],
             }],

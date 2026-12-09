@@ -53,12 +53,12 @@ function main() {
   let gypArgs;
   
   if (isAndroid) {
-    // For Android, only pass Android-specific args
+    // For Android, only pass Android-specific args. There is no libc choice on
+    // Android (bionic), so no --target_libc here.
     gypArgs = [
       'rebuild',
       '--target_arch=arm64',
       '--target_platform=android',
-      '--target_libc=glibc',
     ];
   } else {
     // For non-Android, use the platform args
@@ -70,7 +70,14 @@ function main() {
     ];
   }
   
-  const success = run(`node-gyp ${gypArgs.join(' ')}`);
+  // Resolve node-gyp from this package first; a bare `node-gyp` is not on
+  // PATH in every CI shell.
+  const localGyp = path.join(__dirname, 'node_modules', 'node-gyp', 'bin', 'node-gyp.js');
+  const gypCmd = fs.existsSync(localGyp)
+    ? `"${process.execPath}" "${localGyp}"`
+    : 'node-gyp';
+
+  const success = run(`${gypCmd} ${gypArgs.join(' ')}`);
   
   if (!success) {
     process.exit(1);
